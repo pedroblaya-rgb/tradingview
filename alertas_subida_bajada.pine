@@ -1,0 +1,94 @@
+//@version=5
+// ═══════════════════════════════════════════════════════════════════════════
+//  ALERTAS DE SUBIDA / BAJADA DE PRECIOS (acciones, forex, crypto, etc.)
+//  Config por defecto: AAPL en 15m/1h  →  umbral 0.5%
+//  Uso: añadir a un gráfico y crear alertas con las condiciones
+//  "Subida de precio" y "Bajada de precio".
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("Alertas Subida/Bajada de Precios", shorttitle="Alertas ▲▼", overlay=true, max_labels_count=500)
+
+// ───────────────────────────── ENTRADAS ─────────────────────────────
+gG   = "General"
+gUp  = "Subida"
+gDn  = "Bajada"
+gVol = "Volumen (opcional)"
+gVis = "Visual"
+
+lookback  = input.int(1, "Barras de comparación", minval=1, group=gG,
+     tooltip="Compara el cierre actual con el de hace N barras.")
+mode      = input.string("Cruce de umbral", "Modo de alerta", options=["Cruce de umbral", "Constante"], group=gG,
+     tooltip="Cruce: avisa solo la primera barra que supera el umbral. Constante: avisa en cada barra que lo supere.")
+onlyClose = input.bool(true, "Solo en cierre de vela", group=gG,
+     tooltip="Evita señales intravela que pueden desaparecer.")
+
+upMode = input.string("Porcentual", "Tipo de umbral", options=["Porcentual", "Absoluto"], group=gUp)
+upPct  = input.float(0.5, "Subida (%)", minval=0.1, step=0.1, group=gUp,
+     tooltip="Por defecto 0.5% para AAPL en 15m/1h. Sube/baja según la volatilidad del activo.")
+upAbs  = input.float(0.5, "Subida (importe)", minval=0.0001, step=0.01, group=gUp)
+
+dnMode = input.string("Porcentual", "Tipo de umbral", options=["Porcentual", "Absoluto"], group=gDn)
+dnPct  = input.float(0.5, "Bajada (%)", minval=0.1, step=0.1, group=gDn,
+     tooltip="Por defecto 0.5% para AAPL en 15m/1h.")
+dnAbs  = input.float(0.5, "Bajada (importe)", minval=0.0001, step=0.01, group=gDn)
+
+useVol  = input.bool(false, "Confirmar con volumen", group=gVol)
+volMult = input.float(1.5, "Volumen > media ×", minval=1.0, step=0.1, group=gVol)
+volLen  = input.int(20, "Periodo de la media", minval=1, group=gVol)
+
+showShapes = input.bool(true, "Mostrar marcas ▲▼", group=gVis)
+showTable  = input.bool(true, "Mostrar tabla", group=gVis)
+
+// ───────────────────────────── CÁLCULOS ─────────────────────────────
+ref    = close[lookback]
+chg    = close - ref
+pctChg = ref != 0 ? chg / ref * 100 : 0.0
+
+upTrigger = upMode == "Porcentual" ? pctChg >= upPct : chg >= upAbs
+dnTrigger = dnMode == "Porcentual" ? pctChg <= -dnPct : chg <= -dnAbs
+
+volAvg = ta.sma(nz(volume), volLen)
+volOk  = not useVol or volume > volAvg * volMult
+
+rawUp = upTrigger and volOk
+rawDn = dnTrigger and volOk
+
+upEvent = mode == "Constante" ? rawUp : rawUp and not rawUp[1]
+dnEvent = mode == "Constante" ? rawDn : rawDn and not rawDn[1]
+
+upSig = upEvent and (not onlyClose or barstate.isconfirmed)
+dnSig = dnEvent and (not onlyClose or barstate.isconfirmed)
+
+// ───────────────────────────── VISUAL ─────────────────────────────
+if showShapes and upSig
+    label.new(bar_index, low, "▲ " + str.tostring(pctChg, "#.##") + "%",
+         yloc=yloc.belowbar, style=label.style_label_up,
+         color=color.new(color.green, 15), textcolor=color.white, size=size.small)
+
+if showShapes and dnSig
+    label.new(bar_index, high, "▼ " + str.tostring(pctChg, "#.##") + "%",
+         yloc=yloc.abovebar, style=label.style_label_down,
+         color=color.new(color.red, 15), textcolor=color.white, size=size.small)
+
+bgcolor(upSig ? color.new(color.green, 85) : dnSig ? color.new(color.red, 85) : na)
+
+var table t = table.new(position.top_right, 2, 3, border_width=1)
+if showTable and barstate.islast
+    table.cell(t, 0, 0, "Cambio", text_color=color.white, bgcolor=color.gray, text_size=size.small)
+    table.cell(t, 1, 0, str.tostring(pctChg, "#.##") + "%", text_color=color.white, bgcolor=color.gray, text_size=size.small)
+    table.cell(t, 0, 1, "Precio", text_color=color.white, bgcolor=color.gray, text_size=size.small)
+    table.cell(t, 1, 1, str.tostring(close, format.mintick), text_color=color.white, bgcolor=color.gray, text_size=size.small)
+    table.cell(t, 0, 2, "Estado", text_color=color.white, bgcolor=color.gray, text_size=size.small)
+    table.cell(t, 1, 2, upSig ? "SUBIDA" : dnSig ? "BAJADA" : "—",
+         text_color=color.white, bgcolor=upSig ? color.green : dnSig ? color.red : color.gray, text_size=size.small)
+
+// ───────────────────────────── ALERTAS ─────────────────────────────
+alertcondition(upSig, title="Subida de precio", message="SUBIDA {{ticker}} precio {{close}}")
+alertcondition(dnSig, title="Bajada de precio", message="BAJADA {{ticker}} precio {{close}}")
+
+if upSig
+    alert("SUBIDA " + syminfo.ticker + " | precio " + str.tostring(close, format.mintick) +
+         " | cambio " + str.tostring(pctChg, "#.##") + "%", alert.freq_once_per_bar_close)
+
+if dnSig
+    alert("BAJADA " + syminfo.ticker + " | precio " + str.tostring(close, format.mintick) +
+         " | cambio " + str.tostring(pctChg, "#.##") + "%", alert.freq_once_per_bar_close)
